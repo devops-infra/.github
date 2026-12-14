@@ -93,7 +93,8 @@ tasks:
   dependency:update:
     desc: Update managed dependency pins for this profile
     cmds:
-      - task: packages:update
+      - task: scripts:alpine:update
+      - task: scripts:packages:update
 
   version:set:
     desc: Update version in README.md and action.yml

@@ -80,6 +80,10 @@ jobs:
         with:
           version: 3.x
 
+      - name: Install Docker Buildx
+        if: inputs.profile == 'actions' || inputs.profile == 'dockerized'
+        uses: docker/setup-buildx-action@v4
+
       - name: Prepare report workspace
         run: |
           REPORT_FILE="${RUNNER_TEMP}/weekly-health-report.md"
@@ -114,7 +118,7 @@ jobs:
       - name: Record dependency findings
         if: steps.deps.outcome != 'success'
         run: |
-          echo "- dependency checks reported updates or failed" >> "$REPORT_FILE"
+          echo "- dependency update failed" >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
       - name: Run lint
@@ -128,10 +132,6 @@ jobs:
         run: |
           echo "- lint failed: \`task lint\`" >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
-
-      - name: Install Docker Buildx
-        if: inputs.profile == 'actions' || inputs.profile == 'dockerized'
-        uses: docker/setup-buildx-action@v4
 
       - name: Install QEMU
         if: inputs.profile == 'actions' || inputs.profile == 'dockerized'
@@ -174,7 +174,7 @@ jobs:
 
       - name: Get test image ref
         id: cst-image
-        if: (inputs.profile == 'actions' || inputs.profile == 'dockerized') && steps.cst-configs.outputs.has_tests == 'true'
+        if: steps.docker.outcome == 'success' && steps.cst-configs.outputs.has_tests == 'true'
         continue-on-error: true
         run: |
           VERSION="$(task version:get)"
@@ -183,7 +183,7 @@ jobs:
 
       - name: Run container structure tests
         id: cst
-        if: (inputs.profile == 'actions' || inputs.profile == 'dockerized') && steps.cst-configs.outputs.has_tests == 'true'
+        if: steps.cst-image.outcome == 'success'
         continue-on-error: true
         uses: devops-infra/action-container-structure-test@v1
         with:
@@ -198,7 +198,7 @@ jobs:
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
       - name: Record container structure test findings
-        if: (inputs.profile == 'actions' || inputs.profile == 'dockerized') && steps.cst-configs.outputs.has_tests == 'true' && steps.cst.outcome != 'success'
+        if: steps.cst-configs.outcome == 'failure' || steps.cst-image.outcome == 'failure' || steps.cst.outcome == 'failure'
         run: |
           echo "- container structure tests failed for tests/docker configs" >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
@@ -256,10 +256,27 @@ jobs:
 
       - name: Finalize report
         id: report
+        env:
+          DEPS: ${{ steps.deps.outcome }}
+          LINT: ${{ steps.lint.outcome }}
+          BUILD: ${{ steps.docker.outcome }}
+          CST_CONFIGS: ${{ steps.cst-configs.outcome }}
+          CST_IMAGE: ${{ steps.cst-image.outcome }}
+          CST: ${{ steps.cst.outcome }}
         run: |
           if [ "$HAS_FINDINGS" != "true" ]; then
             echo "- no important updates or breaking changes detected" >> "$REPORT_FILE"
           fi
+          {
+            printf '\n### Validation results\n\n'
+            printf -- '- Dependency update: %s\n- Lint: %s\n- Docker build/push/inspect: %s\n' "$DEPS" "$LINT" "$BUILD"
+            printf -- '- Test config discovery: %s\n- Test image selection: %s\n- Container structure tests: %s\n' "$CST_CONFIGS" "$CST_IMAGE" "$CST"
+          } >> "$REPORT_FILE"
+          cat "$REPORT_FILE" >> "$GITHUB_STEP_SUMMARY"
+          case " $DEPS $LINT $BUILD $CST_CONFIGS $CST_IMAGE $CST " in
+            *" failure "*) echo "failed=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "failed=false" >> "$GITHUB_OUTPUT" ;;
+          esac
 
       - name: Detect repository changes
         id: changes
@@ -292,6 +309,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Create pull request
+        id: pull-request
         if: steps.changes.outputs.has_changes == 'true'
         uses: devops-infra/action-pull-request@v1
         with:
@@ -301,3 +319,21 @@ jobs:
           title: "chore(deps): weekly dependency and health updates"
           body: ${{ steps.report-body.outputs.report_body }}
           assignee: ${{ github.actor }}
+          draft: ${{ steps.report.outputs.failed }}
+
+      - name: Synchronize pull request draft status
+        if: steps.pull-request.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.pull-request.outputs.pr_number }}
+          FAILED: ${{ steps.report.outputs.failed }}
+        run: |
+          draft="$(gh pr view "$PR_NUMBER" --json isDraft --jq .isDraft)"
+          case "$FAILED:$draft" in
+            false:true) gh pr ready "$PR_NUMBER" ;;
+            true:false) gh pr ready "$PR_NUMBER" --undo ;;
+          esac
+
+      - name: Fail unsuccessful validation
+        if: steps.report.outputs.failed == 'true'
+        run: exit 1

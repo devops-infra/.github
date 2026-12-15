@@ -16,7 +16,8 @@ Alpine runtime version, then switch its Dockerfile and runtime test in the same 
    The push task exports `ALPINE_VERSION` for the shared GitHub workflows. Pass the
    same value explicitly when running the test locally.
 
-`task dependency:update` updates the version file before resolving APK pins.
-Verify both the original and updated bases before merging. Repositories with
+`task dependency:update` resolves the official Docker Hub `alpine:latest`
+version and verifies the exact tag for Linux amd64 and arm64 before updating the
+version file or resolving APK pins. Verify CI before merging. Repositories with
 custom base-image or release logic should retain it, including Docker Terragrunt's
 coordination with the published Docker Azure CLI base.

@@ -213,7 +213,7 @@ jobs:
 
   publish-generic-release:
     if: >-
-      (inputs.profile == 'other' || inputs.profile == 'static') &&
+      (inputs.profile == 'dockerized' || inputs.profile == 'other' || inputs.profile == 'static') &&
       needs.release.outputs.should_release == 'true' &&
       needs.release.outputs.tag_exists != 'true'
     needs: [release]

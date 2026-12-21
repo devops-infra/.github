@@ -119,7 +119,7 @@ jobs:
       - name: Record dependency findings
         if: steps.deps.outcome != 'success'
         run: |
-          echo "- ❌ Dependency update failed" >> "$REPORT_FILE"
+          printf '❌ Dependency update failed\n\n' >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
       - name: Run lint
@@ -131,7 +131,7 @@ jobs:
       - name: Record lint findings
         if: inputs.enable-lint && steps.lint.outcome != 'success'
         run: |
-          echo "- ❌ Lint failed: \`task lint\`" >> "$REPORT_FILE"
+          printf '%s\n\n' "❌ Lint failed: \`task lint\`" >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
       - name: Install QEMU
@@ -195,13 +195,13 @@ jobs:
       - name: Record docker findings
         if: (inputs.profile == 'actions' || inputs.profile == 'dockerized') && steps.docker.outcome != 'success'
         run: |
-          echo "- ❌ Docker build/push/inspect failed" >> "$REPORT_FILE"
+          printf '❌ Docker build/push/inspect failed\n\n' >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
       - name: Record container structure test findings
         if: steps.cst-configs.outcome == 'failure' || steps.cst-image.outcome == 'failure' || steps.cst.outcome == 'failure'
         run: |
-          echo "- ❌ Container structure test setup or execution failed" >> "$REPORT_FILE"
+          printf '❌ Container structure test setup or execution failed\n\n' >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
       - name: Detect stale branches, pull requests, and issues
@@ -252,13 +252,13 @@ jobs:
           STALE_ISSUES: ${{ steps.stale.outputs.stale_issues }}
         run: |
           if [ "$BRANCH_COUNT" != "0" ]; then
-            printf -- '- ⚠️ Stale branches (%s): %s\n' "$BRANCH_COUNT" "$STALE_BRANCHES" >> "$REPORT_FILE"
+            printf '⚠️ Stale branches (%s): %s\n\n' "$BRANCH_COUNT" "$STALE_BRANCHES" >> "$REPORT_FILE"
           fi
           if [ "$PR_COUNT" != "0" ]; then
-            printf -- '- ⚠️ Stale pull requests (%s): %s\n' "$PR_COUNT" "$STALE_PRS" >> "$REPORT_FILE"
+            printf '⚠️ Stale pull requests (%s): %s\n\n' "$PR_COUNT" "$STALE_PRS" >> "$REPORT_FILE"
           fi
           if [ "$ISSUE_COUNT" != "0" ]; then
-            printf -- '- ⚠️ Stale issues (%s): %s\n' "$ISSUE_COUNT" "$STALE_ISSUES" >> "$REPORT_FILE"
+            printf '⚠️ Stale issues (%s): %s\n\n' "$ISSUE_COUNT" "$STALE_ISSUES" >> "$REPORT_FILE"
           fi
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
@@ -280,10 +280,10 @@ jobs:
               skipped) marker="⏭️" ;;
               *) marker="⚠️" ;;
             esac
-            printf -- '- %s %s: %s\n' "$marker" "$label" "${status:-unknown}"
+            printf '%s %s: %s\n\n' "$marker" "$label" "${status:-unknown}"
           }
           if [ "$HAS_FINDINGS" != "true" ]; then
-            echo "- ✅ No important findings" >> "$REPORT_FILE"
+            printf '✅ No important findings\n\n' >> "$REPORT_FILE"
           fi
           {
             printf '\n### Validation results\n\n'

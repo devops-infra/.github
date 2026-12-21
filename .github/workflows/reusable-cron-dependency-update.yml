@@ -96,6 +96,7 @@ jobs:
             echo "- Generated: $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
             echo ""
             echo "### Important findings"
+            echo ""
           } > "$REPORT_FILE"
           echo "REPORT_FILE=$REPORT_FILE" >> "$GITHUB_ENV"
           echo "HAS_FINDINGS=false" >> "$GITHUB_ENV"
@@ -118,7 +119,7 @@ jobs:
       - name: Record dependency findings
         if: steps.deps.outcome != 'success'
         run: |
-          echo "- dependency update failed" >> "$REPORT_FILE"
+          echo "- ❌ Dependency update failed" >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
       - name: Run lint
@@ -130,7 +131,7 @@ jobs:
       - name: Record lint findings
         if: inputs.enable-lint && steps.lint.outcome != 'success'
         run: |
-          echo "- lint failed: \`task lint\`" >> "$REPORT_FILE"
+          echo "- ❌ Lint failed: \`task lint\`" >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
       - name: Install QEMU
@@ -194,13 +195,13 @@ jobs:
       - name: Record docker findings
         if: (inputs.profile == 'actions' || inputs.profile == 'dockerized') && steps.docker.outcome != 'success'
         run: |
-          echo "- docker build/push/inspect failed" >> "$REPORT_FILE"
+          echo "- ❌ Docker build/push/inspect failed" >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
       - name: Record container structure test findings
         if: steps.cst-configs.outcome == 'failure' || steps.cst-image.outcome == 'failure' || steps.cst.outcome == 'failure'
         run: |
-          echo "- container structure tests failed for tests/docker configs" >> "$REPORT_FILE"
+          echo "- ❌ Container structure test setup or execution failed" >> "$REPORT_FILE"
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
       - name: Detect stale branches, pull requests, and issues
@@ -242,15 +243,22 @@ jobs:
 
       - name: Record stale findings
         if: steps.stale.outputs.stale_branch_count != '0' || steps.stale.outputs.stale_pr_count != '0' || steps.stale.outputs.stale_issue_count != '0'
+        env:
+          BRANCH_COUNT: ${{ steps.stale.outputs.stale_branch_count }}
+          PR_COUNT: ${{ steps.stale.outputs.stale_pr_count }}
+          ISSUE_COUNT: ${{ steps.stale.outputs.stale_issue_count }}
+          STALE_BRANCHES: ${{ steps.stale.outputs.stale_branches }}
+          STALE_PRS: ${{ steps.stale.outputs.stale_prs }}
+          STALE_ISSUES: ${{ steps.stale.outputs.stale_issues }}
         run: |
-          if [ "${{ steps.stale.outputs.stale_branch_count }}" != "0" ]; then
-            echo "- stale branches (${{ steps.stale.outputs.stale_branch_count }}): ${{ steps.stale.outputs.stale_branches }}" >> "$REPORT_FILE"
+          if [ "$BRANCH_COUNT" != "0" ]; then
+            printf -- '- ⚠️ Stale branches (%s): %s\n' "$BRANCH_COUNT" "$STALE_BRANCHES" >> "$REPORT_FILE"
           fi
-          if [ "${{ steps.stale.outputs.stale_pr_count }}" != "0" ]; then
-            echo "- stale pull requests (${{ steps.stale.outputs.stale_pr_count }}): ${{ steps.stale.outputs.stale_prs }}" >> "$REPORT_FILE"
+          if [ "$PR_COUNT" != "0" ]; then
+            printf -- '- ⚠️ Stale pull requests (%s): %s\n' "$PR_COUNT" "$STALE_PRS" >> "$REPORT_FILE"
           fi
-          if [ "${{ steps.stale.outputs.stale_issue_count }}" != "0" ]; then
-            echo "- stale issues (${{ steps.stale.outputs.stale_issue_count }}): ${{ steps.stale.outputs.stale_issues }}" >> "$REPORT_FILE"
+          if [ "$ISSUE_COUNT" != "0" ]; then
+            printf -- '- ⚠️ Stale issues (%s): %s\n' "$ISSUE_COUNT" "$STALE_ISSUES" >> "$REPORT_FILE"
           fi
           echo "HAS_FINDINGS=true" >> "$GITHUB_ENV"
 
@@ -264,13 +272,27 @@ jobs:
           CST_IMAGE: ${{ steps.cst-image.outcome }}
           CST: ${{ steps.cst.outcome }}
         run: |
+          validation_result() {
+            local label="$1" status="$2" marker
+            case "$status" in
+              success) marker="✅" ;;
+              failure) marker="❌" ;;
+              skipped) marker="⏭️" ;;
+              *) marker="⚠️" ;;
+            esac
+            printf -- '- %s %s: %s\n' "$marker" "$label" "${status:-unknown}"
+          }
           if [ "$HAS_FINDINGS" != "true" ]; then
-            echo "- no important updates or breaking changes detected" >> "$REPORT_FILE"
+            echo "- ✅ No important findings" >> "$REPORT_FILE"
           fi
           {
             printf '\n### Validation results\n\n'
-            printf -- '- Dependency update: %s\n- Lint: %s\n- Docker build/push/inspect: %s\n' "$DEPS" "$LINT" "$BUILD"
-            printf -- '- Test config discovery: %s\n- Test image selection: %s\n- Container structure tests: %s\n' "$CST_CONFIGS" "$CST_IMAGE" "$CST"
+            validation_result "Dependency update" "$DEPS"
+            validation_result "Lint" "$LINT"
+            validation_result "Docker build/push/inspect" "$BUILD"
+            validation_result "Test config discovery" "$CST_CONFIGS"
+            validation_result "Test image selection" "$CST_IMAGE"
+            validation_result "Container structure tests" "$CST"
           } >> "$REPORT_FILE"
           cat "$REPORT_FILE" >> "$GITHUB_STEP_SUMMARY"
           case " $DEPS $LINT $BUILD $CST_CONFIGS $CST_IMAGE $CST " in
@@ -333,6 +355,26 @@ jobs:
             false:true) gh pr ready "$PR_NUMBER" ;;
             true:false) gh pr ready "$PR_NUMBER" --undo ;;
           esac
+
+      - name: Summarize dependency pull request
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        env:
+          HAS_CHANGES: ${{ steps.changes.outputs.has_changes }}
+          PR_OUTCOME: ${{ steps.pull-request.outcome }}
+          PR_URL: ${{ steps.pull-request.outputs.url }}
+        run: |
+          {
+            printf '\n### Dependency pull request\n\n'
+            if [ "$HAS_CHANGES" = "false" ]; then
+              echo "⏭️ No pull request created: no dependency changes were recorded."
+            elif [ "$PR_OUTCOME" = "success" ] && [ -n "$PR_URL" ]; then
+              printf '🔗 [Open dependency update pull request](%s) — created or updated by this run.\n' "$PR_URL"
+            elif [ "$PR_OUTCOME" = "success" ]; then
+              echo "⚠️ Pull request step succeeded but did not return a link."
+            else
+              echo "⚠️ No pull request link available. See the run steps for details."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Fail unsuccessful validation
         if: steps.report.outputs.failed == 'true'
